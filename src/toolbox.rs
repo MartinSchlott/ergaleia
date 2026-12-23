@@ -9,6 +9,10 @@ pub enum Tool {
     Ffmpeg,
     Ffprobe,
     Magick,
+    /// Chrome headless shell. It takes no jobs of its own; see [`Toolbox::screenshot`] and its
+    /// neighbours.
+    #[cfg_attr(feature = "cli", value(skip))]
+    Browser,
 }
 
 impl Tool {
@@ -18,6 +22,7 @@ impl Tool {
             Tool::Ffmpeg => "ffmpeg",
             Tool::Ffprobe => "ffprobe",
             Tool::Magick => "magick",
+            Tool::Browser => "chrome-headless-shell",
         }
     }
 
@@ -26,6 +31,7 @@ impl Tool {
         match self {
             Tool::Ffmpeg | Tool::Ffprobe => Pack::Media,
             Tool::Magick => Pack::Image,
+            Tool::Browser => Pack::Browser,
         }
     }
 }
@@ -37,15 +43,18 @@ pub enum Pack {
     Media,
     /// ImageMagick.
     Image,
+    /// Chrome headless shell, unpacked as Google delivers it.
+    Browser,
 }
 
 impl Pack {
-    pub const ALL: &'static [Pack] = &[Pack::Media, Pack::Image];
+    pub const ALL: &'static [Pack] = &[Pack::Media, Pack::Image, Pack::Browser];
 
     pub fn name(self) -> &'static str {
         match self {
             Pack::Media => "media",
             Pack::Image => "image",
+            Pack::Browser => "browser",
         }
     }
 }
@@ -81,8 +90,8 @@ pub(crate) struct Located {
 }
 
 impl Toolbox {
-    /// Uses Ergaleia's own packs. The directory contains `media/` and `image/`; either may be
-    /// absent as long as nobody asks for its tools.
+    /// Uses Ergaleia's own packs. The directory contains `media/`, `image/` and
+    /// `browser/`; each may be absent as long as nobody asks for its tools.
     pub fn from_packs(root: impl Into<PathBuf>) -> Result<Self> {
         let root = root.into();
         let root = root
@@ -93,6 +102,8 @@ impl Toolbox {
                 Pack::ALL
                     .iter()
                     .map(|p| (*p, root.join(p.name())))
+                    // The confinement knows only real paths. A missing pack may stay as it is.
+                    .map(|(p, dir)| (p, dir.canonicalize().unwrap_or(dir)))
                     .collect(),
             ),
             canceller: None,
@@ -154,7 +165,10 @@ impl Toolbox {
                     .find(|(p, _)| *p == tool.pack())
                     .ok_or_else(missing)?;
                 let pack = pack.clone();
-                let program = pack.join("bin").join(file);
+                let program = match tool {
+                    Tool::Browser => pack.join(file),
+                    _ => pack.join("bin").join(file),
+                };
                 if !program.is_file() {
                     return Err(missing());
                 }

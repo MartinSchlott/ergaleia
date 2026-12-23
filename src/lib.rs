@@ -1,4 +1,4 @@
-//! Runs ffmpeg, ffprobe and ImageMagick as confined jobs.
+//! Runs ffmpeg, ffprobe and ImageMagick as confined jobs, and a headless browser for pages.
 //!
 //! The tools are always separate programs; nothing of them is linked. A [`Job`] names one working
 //! directory, and by default the operating system keeps the tool inside it (see [`Confinement`]).
@@ -20,6 +20,7 @@
 #[cfg(not(unix))]
 compile_error!("Windows is planned but needs its own guard process and confinement first");
 
+mod browser;
 mod capabilities;
 mod confine;
 mod error;
@@ -30,6 +31,7 @@ mod probe;
 mod progress;
 mod toolbox;
 
+pub use browser::{Page, PageSource, PageText, Pdf, RenderHtml, Rendered, Screenshot, Shot};
 pub use capabilities::{Capabilities, Codec, Filter, ImageFormat, ImageTool, MediaTool};
 pub use confine::Confinement;
 pub use error::Error;

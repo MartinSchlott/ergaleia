@@ -29,6 +29,13 @@ pub enum Error {
         hint: Option<String>,
     },
 
+    /// A web page did not open, or its scripts failed.
+    #[error("{message}{}", hint.as_deref().map(|h| format!("\nhint: {h}")).unwrap_or_default())]
+    PageFailed {
+        message: String,
+        hint: Option<String>,
+    },
+
     #[error("cancelled")]
     Cancelled,
 

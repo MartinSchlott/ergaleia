@@ -1,18 +1,21 @@
 //! The command line program. Everything it does goes through the library.
 
 use clap::{Args, Parser, Subcommand};
-use ergaleia::{Confinement, Error, Job, Preview, PreviewTimes, Tool, Toolbox};
+use ergaleia::{
+    Canceller, Confinement, Error, Job, Page, PageSource, Pdf, Preview, PreviewTimes, Progress,
+    RenderHtml, Rendered, Screenshot, Tool, Toolbox,
+};
 use serde_json::json;
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-/// Runs ffmpeg, ffprobe and ImageMagick as confined jobs.
+/// Runs ffmpeg, ffprobe and ImageMagick as confined jobs, and a headless browser for pages.
 ///
-/// A tool can use only files inside the working directory and has no network access.
+/// A tool can use only files inside the working directory and has no network access. Only the
+/// commands that take a page's address use the network.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {
@@ -81,6 +84,91 @@ enum Action {
     },
     /// List what the available tools can do, as JSON.
     Capabilities,
+    /// Take a picture of a page as PNG.
+    Screenshot {
+        #[command(flatten)]
+        page: PageArgs,
+        /// Where to write the picture.
+        #[arg(short, long, value_name = "FILE")]
+        output: PathBuf,
+        /// The whole page instead of what fits into the window.
+        #[arg(long)]
+        full_page: bool,
+        /// Pixels per CSS pixel.
+        #[arg(long, default_value_t = 1.0)]
+        scale: f64,
+    },
+    /// Turn a page into a PDF. Its own `@page` rule for size and margins comes first.
+    Pdf {
+        #[command(flatten)]
+        page: PageArgs,
+        #[arg(short, long, value_name = "FILE")]
+        output: String,
+        #[arg(long)]
+        overwrite: bool,
+        #[arg(long)]
+        landscape: bool,
+    },
+    /// Print a page as Markdown, after its scripts have run.
+    Read {
+        #[command(flatten)]
+        page: PageArgs,
+    },
+    /// Film an animated page: ergaleia render title.html -o title.mov --seconds 4 --transparent
+    Render {
+        /// The page, an HTML file in the working directory.
+        file: String,
+        /// The film; .mp4, .webm or .mov.
+        #[arg(short, long, value_name = "FILE")]
+        output: String,
+        #[arg(long)]
+        overwrite: bool,
+        #[arg(long)]
+        seconds: f64,
+        #[arg(long, default_value_t = 30)]
+        fps: u32,
+        #[arg(long, default_value_t = 1920)]
+        width: u32,
+        #[arg(long, default_value_t = 1080)]
+        height: u32,
+        /// Keep the page's transparency, to lay the film over another one. Prefer .mov.
+        #[arg(long)]
+        transparent: bool,
+    },
+}
+
+#[derive(Args)]
+struct PageArgs {
+    /// An HTML file in the working directory, or an address that begins with http.
+    page: String,
+    /// Also allow addresses on this machine and in the local network.
+    #[arg(long)]
+    local: bool,
+    /// Width of the window in CSS pixels.
+    #[arg(long, default_value_t = 1280)]
+    width: u32,
+    #[arg(long, default_value_t = 800)]
+    height: u32,
+    /// Extra seconds after the page has settled.
+    #[arg(long, default_value_t = 0.0)]
+    wait: f64,
+}
+
+impl From<PageArgs> for Page {
+    fn from(args: PageArgs) -> Page {
+        let address = args.page.starts_with("http://") || args.page.starts_with("https://");
+        let mut page = Page::new(match address {
+            true => PageSource::Url {
+                url: args.page,
+                local: args.local,
+            },
+            false => PageSource::File(args.page),
+        });
+        page.width = args.width;
+        page.height = args.height;
+        page.wait = Duration::try_from_secs_f64(args.wait).unwrap_or_default();
+        page
+    }
 }
 
 fn main() -> ExitCode {
@@ -117,6 +205,9 @@ fn act(cli: Cli) -> ergaleia::Result<()> {
         Some(root) => Toolbox::from_packs(root)?,
         None => Toolbox::installed(),
     };
+    let canceller = Canceller::default();
+    let toolbox = toolbox.cancelled_by(canceller.clone());
+    ctrlc::set_handler(move || canceller.cancel()).expect("the handler is set only once");
     let confinement = if unconfined {
         Confinement::Off
     } else {
@@ -164,57 +255,136 @@ fn act(cli: Cli) -> ergaleia::Result<()> {
                 confinement,
             };
             let image = toolbox.preview(&dir, &file, &preview)?;
-            let output = dir.join(output);
-            std::fs::write(&output, image).map_err(|source| Error::Io {
-                action: "write",
-                path: output,
-                source,
-            })
+            write(&dir, output, &image)
         }
         Action::Capabilities => {
             print_json(json, &toolbox.capabilities(confinement)?);
             Ok(())
         }
+        Action::Screenshot {
+            page,
+            output,
+            full_page,
+            scale,
+        } => {
+            let shot = toolbox.screenshot(
+                &dir,
+                &Screenshot {
+                    page: page.into(),
+                    full_page,
+                    scale,
+                },
+            )?;
+            warn(json, &shot.warnings);
+            write(&dir, output, &shot.png)
+        }
+        Action::Pdf {
+            page,
+            output,
+            overwrite,
+            landscape,
+        } => {
+            let pdf = Pdf {
+                page: page.into(),
+                output,
+                overwrite,
+                landscape,
+            };
+            finished(json, &toolbox.render_pdf(&dir, &pdf)?);
+            Ok(())
+        }
+        Action::Read { page } => {
+            let page = toolbox.read_page(&dir, &page.into())?;
+            if json {
+                print_json(true, &page);
+            } else {
+                warn(false, &page.warnings);
+                println!("{}", page.text);
+            }
+            Ok(())
+        }
+        Action::Render {
+            file,
+            output,
+            overwrite,
+            seconds,
+            fps,
+            width,
+            height,
+            transparent,
+        } => {
+            let render = RenderHtml {
+                file,
+                output,
+                overwrite,
+                seconds,
+                fps,
+                width,
+                height,
+                transparent,
+                timeout: None,
+            };
+            let done = toolbox.render_html(&dir, &render, |p| progress(json, p));
+            clear_progress(json);
+            finished(json, &done?);
+            Ok(())
+        }
+    }
+}
+
+fn write(dir: &Path, output: PathBuf, data: &[u8]) -> ergaleia::Result<()> {
+    let output = dir.join(output);
+    std::fs::write(&output, data).map_err(|source| Error::Io {
+        action: "write",
+        path: output,
+        source,
+    })
+}
+
+fn warn(json: bool, warnings: &[String]) {
+    for warning in warnings {
+        if json {
+            println!("{}", json!({"event": "warning", "message": warning}));
+        } else {
+            eprintln!("warning: {warning}");
+        }
+    }
+}
+
+fn finished(json: bool, done: &Rendered) {
+    warn(json, &done.warnings);
+    if json {
+        println!("{}", json!({"event": "finished", "outputs": [done.output]}));
+    } else {
+        eprintln!("{} ({} bytes)", done.output.name, done.output.bytes);
+    }
+}
+
+fn is_live(json: bool) -> bool {
+    !json && std::io::stderr().is_terminal()
+}
+
+fn progress(json: bool, p: Progress) {
+    if json {
+        println!(
+            "{}",
+            json!({"event": "progress", "seconds": p.seconds, "frame": p.frame, "speed": p.speed})
+        );
+    } else if is_live(json) {
+        let speed = p.speed.map(|s| format!(" ({s:.2}x)")).unwrap_or_default();
+        eprint!("\r\x1b[K{:.1} s{speed}", p.seconds.unwrap_or(0.0));
+    }
+}
+
+fn clear_progress(json: bool) {
+    if is_live(json) {
+        eprint!("\r\x1b[K");
     }
 }
 
 fn run(toolbox: &Toolbox, job: Job, json: bool) -> ergaleia::Result<()> {
-    // Installed before the start, so that no signal can end us between start and handler. An early
-    // one is remembered by the flag.
-    let interrupted = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let canceller = Arc::new(OnceLock::<ergaleia::Canceller>::new());
-    {
-        let (interrupted, canceller) = (interrupted.clone(), canceller.clone());
-        ctrlc::set_handler(move || {
-            interrupted.store(true, std::sync::atomic::Ordering::SeqCst);
-            if let Some(c) = canceller.get() {
-                c.cancel();
-            }
-        })
-        .expect("the handler is set only once");
-    }
-    let running = toolbox.start(job)?;
-    let handle = running.canceller();
-    let _ = canceller.set(handle.clone());
-    if interrupted.load(std::sync::atomic::Ordering::SeqCst) {
-        handle.cancel();
-    }
-
-    let live = !json && std::io::stderr().is_terminal();
-    let done = running.wait(|p| {
-        if json {
-            println!(
-                "{}",
-                json!({"event": "progress", "seconds": p.seconds, "frame": p.frame, "speed": p.speed})
-            );
-        } else if live {
-            let speed = p.speed.map(|s| format!(" ({s}x)")).unwrap_or_default();
-            eprint!("\r\x1b[K{:.1} s{speed}", p.seconds.unwrap_or(0.0));
-        }
-    });
-    if live {
-        eprint!("\r\x1b[K");
-    }
+    let done = toolbox.start(job)?.wait(|p| progress(json, p));
+    clear_progress(json);
     let done = done?;
     if json {
         println!(

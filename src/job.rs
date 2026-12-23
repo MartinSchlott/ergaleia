@@ -203,6 +203,11 @@ impl Toolbox {
             }
             Tool::Ffprobe => line.push("-hide_banner".into()),
             Tool::Magick => {}
+            Tool::Browser => {
+                return Err(Error::InvalidRequest(
+                    "the browser takes no arguments; use its own calls".into(),
+                ))
+            }
         }
         line.extend(job.args.iter().cloned());
         line.extend(more(&temp_path));
@@ -227,13 +232,7 @@ impl Toolbox {
             command.env("MAGICK_CONFIGURE_PATH", config);
         }
 
-        let mut child = {
-            // On macOS a pipe becomes private to this process only a moment after it is created.
-            // Another job started in that moment would inherit our lifeline and keep it open.
-            static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-            let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-            command.spawn().map_err(Error::io("start", &tool.program))?
-        };
+        let mut child = spawn(&mut command).map_err(Error::io("start", &tool.program))?;
         let stdout = child.stdout.take().expect("stdout is piped");
         let stderr = child.stderr.take().expect("stderr is piped");
 
@@ -267,6 +266,11 @@ impl Toolbox {
 impl Running {
     pub fn canceller(&self) -> Canceller {
         self.canceller.clone()
+    }
+
+    /// Whether the tool has ended. Its result still has to be fetched with [`Running::wait`].
+    pub(crate) fn has_ended(&mut self) -> bool {
+        !matches!(self.child.try_wait(), Ok(None))
     }
 
     /// Waits for the end and reports progress on the way. `on_progress` is called on this thread,
@@ -380,6 +384,17 @@ impl Drop for Running {
             let _ = std::fs::remove_file(path);
         }
     }
+}
+
+/// Starts a program that is connected to us by pipes.
+///
+/// On macOS a pipe becomes private to this process only a moment after it is created. Another
+/// program started in that moment would inherit it and keep it open, and then nobody would notice
+/// that we are gone.
+pub(crate) fn spawn(command: &mut Command) -> std::io::Result<Child> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    command.spawn()
 }
 
 fn join<T>(thread: Option<JoinHandle<T>>) -> Option<T> {
