@@ -52,6 +52,61 @@ A polite request would let ffmpeg finish the file properly, but a cancelled resu
 Only declared files are checked and cleaned up; finding outputs in the arguments would be guesswork. A
 file that existed before is never deleted: if a job fails early, the old content is still intact.
 
+### Links in the working directory are refused
+Every file that the library itself opens, reports or deletes must lie in the working directory without
+passing a symbolic link. The confinement binds the tools, not the library.
+
+## Browser
+
+### Chrome headless shell, controlled directly
+It is the smallest official Chrome. Its DevTools protocol is JSON over a pipe, which needs neither Node nor a
+driver library. A pipe instead of a port: nobody else can control the browser, and Chrome ends by itself
+when the pipe closes, even after a crash of the caller (tested by killing it).
+
+### Chrome keeps its own sandbox
+It does not start inside `sandbox-exec`, and switching it off would expose the user to malicious pages. So the
+restrictions are of another kind: we serve the files, and we make the connections.
+
+### A local page comes from an invented web address
+Pages from `file://` have no origin in Chrome, so script modules, `fetch` and fonts fail. Authors do not
+expect that, and AI authors use modules all the time. The working directory therefore appears as
+`https://page.invalid/`, a name that cannot exist, and we answer each request ourselves after checking the
+name. `file://` is refused completely.
+
+### All connections go through our own proxy
+A check of addresses in the page is not enough: a public name can lead to this machine, and WebSockets, workers
+and frames open connections past such checks. Chrome gets a small SOCKS5 server as its only way out. It
+resolves the name itself and connects to exactly the address it has checked. WebRTC, which would send
+packets past a proxy, is limited to it by a switch. A consequence: a system-wide proxy is not used.
+
+### Local addresses only on request
+A page or its caller could otherwise reach services that trust everybody who can connect. Looking at one's own
+app under development is a main use, so there is a switch, off by default.
+
+### The page's clock is replaced
+Moving only the animations left everything driven by timers wrong by up to 814 pixels in our
+measurements. With the clock replaced, positions are exact to a fraction of a pixel. Three traps, each covered by
+a test:
+
+- With several browsers, each must go through **every** frame and take pictures only of its own. Scripts often
+  depend on what they did in the frame before.
+- The clock must stand still from the first moment. Short animations otherwise end while the page loads.
+- When an animation ends, the page must hear of it before the picture is taken, or its next movement is late.
+
+### Pictures reach ffmpeg through a named pipe
+Its standard input belongs to the guard, and files would need gigabytes for a longer film.
+
+### ProRes 4444 for transparent films
+ffmpeg drops the transparency of WebM input without a word. Models do not know this. ProRes works without
+special arguments, at the price of large files.
+
+### Colours are marked as BT.709
+ffmpeg would convert with the matrix of old television and not say so in the file; players then show
+slightly wrong colours.
+
+### Text of pages as Markdown
+Models read it well, and it is far shorter than HTML. Invisible elements and passwords are left out.
+
 ## Tool builds
 
 ### Our own builds

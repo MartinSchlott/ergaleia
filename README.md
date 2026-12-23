@@ -1,8 +1,9 @@
 # Ergaleia
 
 *Ergaleia* (ἐργαλεῖα, "tools") runs ffmpeg, ffprobe and ImageMagick as controlled jobs: confined to
-one directory, with progress, cancellation and checked results. It is a Rust library and a command
-line program, made for AI agents and other programs that work on media files.
+one directory, with progress, cancellation and checked results. With a headless Chrome it also takes
+pictures of pages, prints them as PDF, reads their text and films animated pages. It is a Rust library
+and a command line program, made for AI agents and other programs that work on media files.
 
 You keep the full power of the tools. Their arguments are passed through unchanged, and there is no
 new language to learn.
@@ -21,7 +22,18 @@ ergaleia preview talk.mp4 -o sheet.jpg
 # Describe a file, or list what the tools can do
 ergaleia probe talk.mp4
 ergaleia capabilities
+
+# Pages: a file in the working directory, or an address
+ergaleia read https://example.com
+ergaleia screenshot page.html -o page.png --full-page
+ergaleia screenshot http://localhost:3000 --local -o app.png
+ergaleia pdf report.html -o report.pdf
+
+# An animated title with transparency, to lay over a video
+ergaleia render title.html -o title.mov --seconds 6 --transparent
 ```
+
+How to write pages for `render`: [docs/animated-pages.md](docs/animated-pages.md).
 
 - `-C DIR` sets the working directory. All file names are relative to it.
 - `--tools DIR` (or `ERGALEIA_TOOLS`) names the directory with Ergaleia's own tool packs. Without it,
@@ -38,13 +50,25 @@ By default macOS itself keeps the tool inside the working directory. It can use 
 libraries and video hardware, and it has no network access. Copy material from elsewhere into the
 working directory first.
 
-Three limits you should know:
+Limits you should know:
 
 - Within the working directory the tool may change and delete everything. Without `-o`, a `-y` among
   ffmpeg's arguments overwrites files as usual.
 - ffmpeg can report success although it stopped early at a damaged input. Ergaleia checks that a result
   exists and is not empty, not that it is complete. `probe` tells you its length.
 - It relies on `sandbox-exec`, which Apple has marked as deprecated but still ships.
+
+Chrome is protected differently, because its own sandbox does not start inside another one:
+
+- A local page sees the files of the working directory and has no network at all.
+- A page from the internet sees no local files. Addresses on this machine and in the local network are
+  refused unless you pass `--local`. Names are checked after they are resolved.
+- Every call starts a fresh browser with an empty profile. Your own browser is never touched.
+- `--unconfined` changes none of this.
+
+**Keep the browser pack out of "Documents", "Desktop" and "Downloads".** macOS asks the user before a
+program may use these folders, and Chrome waits for the answer while it loads its own libraries: pictures
+and films then hang until the time limit. The files you work on may lie there.
 
 On other systems Ergaleia refuses to run a tool unless you pass `--unconfined`. It never drops
 the protection silently.
@@ -69,8 +93,9 @@ let done = tools.start(job)?.wait(|progress| eprintln!("{progress:?}"))?;
 
 ```bash
 cargo build --release
-tools/build-macos-arm64.sh        # tool packs, about three minutes; needs cmake, ninja, pkg-config
-cargo test                        # runs the real tools from tools/dist/
+tools/build-macos-arm64.sh          # tool packs, about three minutes; needs cmake, ninja, pkg-config
+tools/fetch-browser-macos-arm64.sh  # Chrome headless shell from Google, 106 MB
+cargo test                          # runs the real tools from tools/dist/
 ```
 
 Why things are the way they are: [docs/decisions.md](docs/decisions.md).
@@ -79,4 +104,5 @@ Why things are the way they are: [docs/decisions.md](docs/decisions.md).
 
 Ergaleia's own code is under the [MIT licence](LICENSE). The tools are separate programs with their
 own licences, contained in each pack under `licenses/`. The ffmpeg build includes x264 and is under
-the GPL. Each pack is built together with an archive of its complete source.
+the GPL. Each pack is built together with an archive of its complete source. Chrome headless shell comes
+unchanged from Google's own server and is not redistributed here.
