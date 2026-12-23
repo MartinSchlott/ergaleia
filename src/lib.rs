@@ -36,6 +36,6 @@ pub use error::Error;
 pub use job::{Canceller, Finished, Job, OutputFile, Running};
 pub use preview::{Preview, PreviewTimes};
 pub use progress::Progress;
-pub use toolbox::{Tool, Toolbox};
+pub use toolbox::{Pack, Tool, Toolbox};
 
 pub type Result<T> = std::result::Result<T, Error>;

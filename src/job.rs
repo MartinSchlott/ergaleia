@@ -99,12 +99,16 @@ pub struct Finished {
 }
 
 /// Cancels a job from any thread.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Canceller(Arc<AtomicBool>);
 
 impl Canceller {
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
     }
 }
 
@@ -124,7 +128,7 @@ pub struct Running {
     /// Outputs that did not exist before, to be removed unless the job succeeds.
     fresh: Vec<PathBuf>,
     deadline: Option<(Instant, Duration)>,
-    cancelled: Arc<AtomicBool>,
+    canceller: Canceller,
     scrub: Vec<(String, &'static str)>,
     ended: bool,
     temp: Option<TempDir>,
@@ -252,7 +256,7 @@ impl Toolbox {
             outputs,
             fresh,
             deadline: job.timeout.map(|limit| (Instant::now() + limit, limit)),
-            cancelled: Arc::default(),
+            canceller: self.canceller.clone().unwrap_or_default(),
             scrub,
             ended: false,
             temp: Some(temp),
@@ -262,7 +266,7 @@ impl Toolbox {
 
 impl Running {
     pub fn canceller(&self) -> Canceller {
-        Canceller(self.cancelled.clone())
+        self.canceller.clone()
     }
 
     /// Waits for the end and reports progress on the way. `on_progress` is called on this thread,
@@ -297,7 +301,7 @@ impl Running {
                 self.ended = true;
                 break status;
             }
-            if self.cancelled.load(Ordering::Relaxed) {
+            if self.canceller.is_cancelled() {
                 return Err(Error::Cancelled); // Drop stops the tool.
             }
             if let Some((at, limit)) = self.deadline {

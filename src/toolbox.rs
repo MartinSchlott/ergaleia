@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{Canceller, Error, Result};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -21,10 +21,31 @@ impl Tool {
         }
     }
 
-    fn pack(self) -> &'static str {
+    /// The pack that contains the tool.
+    pub fn pack(self) -> Pack {
         match self {
-            Tool::Ffmpeg | Tool::Ffprobe => "media",
-            Tool::Magick => "image",
+            Tool::Ffmpeg | Tool::Ffprobe => Pack::Media,
+            Tool::Magick => Pack::Image,
+        }
+    }
+}
+
+/// Tools that are built, delivered and replaced together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pack {
+    /// ffmpeg and ffprobe.
+    Media,
+    /// ImageMagick.
+    Image,
+}
+
+impl Pack {
+    pub const ALL: &'static [Pack] = &[Pack::Media, Pack::Image];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Pack::Media => "media",
+            Pack::Image => "image",
         }
     }
 }
@@ -39,12 +60,13 @@ impl fmt::Display for Tool {
 #[derive(Debug, Clone)]
 pub struct Toolbox {
     source: Source,
+    pub(crate) canceller: Option<Canceller>,
 }
 
 #[derive(Debug, Clone)]
 enum Source {
-    /// A directory with the packs `media` and `image`, as `tools/build-*.sh` creates them.
-    Packs(PathBuf),
+    /// The directory of each pack, as `tools/build-*.sh` creates them.
+    Packs(Vec<(Pack, PathBuf)>),
     /// Programs installed on this machine.
     Installed(Vec<PathBuf>),
 }
@@ -67,7 +89,29 @@ impl Toolbox {
             .canonicalize()
             .map_err(Error::io("open the tool directory", &root))?;
         Ok(Self {
-            source: Source::Packs(root),
+            source: Source::Packs(
+                Pack::ALL
+                    .iter()
+                    .map(|p| (*p, root.join(p.name())))
+                    .collect(),
+            ),
+            canceller: None,
+        })
+    }
+
+    /// Uses packs that lie in different places, for example one directory per version. Packs that
+    /// are not named are missing.
+    pub fn from_pack_dirs(dirs: impl IntoIterator<Item = (Pack, PathBuf)>) -> Result<Self> {
+        let dirs = dirs.into_iter().map(|(pack, dir)| {
+            let found = dir.canonicalize();
+            Ok((
+                pack,
+                found.map_err(Error::io("open the tool directory", dir))?,
+            ))
+        });
+        Ok(Self {
+            source: Source::Packs(dirs.collect::<Result<_>>()?),
+            canceller: None,
         })
     }
 
@@ -82,7 +126,15 @@ impl Toolbox {
             .unwrap_or_default();
         Self {
             source: Source::Installed(dirs),
+            canceller: None,
         }
+    }
+
+    /// Lets one [`Canceller`] stop every job of this toolbox, also those that [`Toolbox::probe`],
+    /// [`Toolbox::preview`] and [`Toolbox::capabilities`] start internally.
+    pub fn cancelled_by(mut self, canceller: Canceller) -> Self {
+        self.canceller = Some(canceller);
+        self
     }
 
     pub fn has(&self, tool: Tool) -> bool {
@@ -92,14 +144,19 @@ impl Toolbox {
     pub(crate) fn locate(&self, tool: Tool) -> Result<Located> {
         let file = format!("{}{}", tool.name(), std::env::consts::EXE_SUFFIX);
         match &self.source {
-            Source::Packs(root) => {
-                let pack = root.join(tool.pack());
+            Source::Packs(dirs) => {
+                let missing = || Error::ToolMissing {
+                    tool,
+                    searched: format!("pack {:?} is not installed", tool.pack().name()),
+                };
+                let (_, pack) = dirs
+                    .iter()
+                    .find(|(p, _)| *p == tool.pack())
+                    .ok_or_else(missing)?;
+                let pack = pack.clone();
                 let program = pack.join("bin").join(file);
                 if !program.is_file() {
-                    return Err(Error::ToolMissing {
-                        tool,
-                        searched: format!("pack {:?} is not installed", tool.pack()),
-                    });
+                    return Err(missing());
                 }
                 let config = pack.join("config");
                 Ok(Located {
