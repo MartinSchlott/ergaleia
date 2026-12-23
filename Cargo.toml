@@ -1,0 +1,30 @@
+[package]
+name = "ergaleia"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Runs ffmpeg, ffprobe and ImageMagick as confined jobs with progress and cancellation"
+publish = false
+
+[features]
+default = ["cli"]
+# The command line program. Library users turn it off: `default-features = false`.
+cli = ["dep:clap", "dep:ctrlc"]
+
+[[bin]]
+name = "ergaleia"
+required-features = ["cli"]
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
+thiserror = "2"
+clap = { version = "4.6.10", features = ["derive", "env"], optional = true }
+ctrlc = { version = "3", features = ["termination"], optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[lints.clippy]
+all = "deny"

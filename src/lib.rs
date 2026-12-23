@@ -1,0 +1,41 @@
+//! Runs ffmpeg, ffprobe and ImageMagick as confined jobs.
+//!
+//! The tools are always separate programs; nothing of them is linked. A [`Job`] names one working
+//! directory, and by default the operating system keeps the tool inside it (see [`Confinement`]).
+//!
+//! ```no_run
+//! use ergaleia::{Job, Tool, Toolbox};
+//!
+//! let tools = Toolbox::from_packs("/path/to/packs")?;
+//! let job = Job::new(Tool::Ffmpeg, "/path/to/project")
+//!     .args(["-ss", "5", "-i", "talk.mp4", "-t", "10", "-c:v", "libx264", "clip.mp4"])
+//!     .output("clip.mp4");
+//! let done = tools.start(job)?.wait(|progress| eprintln!("{progress:?}"))?;
+//! println!("{} bytes", done.outputs[0].bytes);
+//! # Ok::<(), ergaleia::Error>(())
+//! ```
+//!
+//! The library is synchronous. Async callers run [`Running::wait`] on a blocking thread.
+
+#[cfg(not(unix))]
+compile_error!("Windows is planned but needs its own guard process and confinement first");
+
+mod capabilities;
+mod confine;
+mod error;
+mod files;
+mod job;
+mod preview;
+mod probe;
+mod progress;
+mod toolbox;
+
+pub use capabilities::{Capabilities, Codec, Filter, ImageFormat, ImageTool, MediaTool};
+pub use confine::Confinement;
+pub use error::Error;
+pub use job::{Canceller, Finished, Job, OutputFile, Running};
+pub use preview::{Preview, PreviewTimes};
+pub use progress::Progress;
+pub use toolbox::{Tool, Toolbox};
+
+pub type Result<T> = std::result::Result<T, Error>;

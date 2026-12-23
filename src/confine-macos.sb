@@ -1,0 +1,18 @@
+; What a confined tool may do. Everything else is denied, network and starting other programs
+; included. The caller adds the directories the tool itself lives in.
+(version 1)
+(deny default)
+(import "system.sb")
+(allow process-exec (literal (param "TOOL")))
+
+(allow file-read* (subpath "/System") (subpath "/usr/lib") (subpath "/Library/Fonts"))
+(allow file-read* file-write* (subpath (param "WORK")) (subpath (param "TEMP")))
+(allow file-read-metadata (path-ancestors (param "WORK")) (path-ancestors (param "TEMP")))
+
+; Hardware encoders and decoders (VideoToolbox) and Apple's AAC encoder (AudioToolbox). Found by
+; trying: without these lines the media jobs in tests/jobs.rs fail. The graphics driver classes
+; differ between Macs, so they are not listed one by one.
+(allow iokit-open)
+(allow mach-lookup
+  (global-name-regex #"^com\.apple\.(coremedia|videotoolbox|audio)\.")
+  (global-name "com.apple.windowserver.active"))

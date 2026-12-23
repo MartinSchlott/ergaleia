@@ -1,0 +1,6 @@
+# Machine-local build storage. Copy this file to `.cargo/config.toml` (git-ignored), uncomment
+# the stanza and set the path for this machine. The value must be absolute, without `..`, `~`
+# or `$HOME`, because Cargo expands none of them.
+
+# [build]
+# target-dir = "/absolute/path/to/build/ergaleia"
