@@ -116,8 +116,8 @@ Models read it well, and it is far shorter than HTML. Invisible elements and pas
 ### ffmpeg with x264, under the GPL
 Commands written by models use `-c:v libx264 -crf` by habit, and quality does not depend on the graphics
 hardware. The duties, licence texts and matching source, are of the same kind as for an LGPL build.
-The script therefore packs the sources next to each pack. H.264 and AAC patents must be looked at
-before the first public release.
+The script therefore packs the sources next to each pack. Patents on H.264 and AAC are a
+separate matter that these licences do not settle.
 
 ### ffmpeg without network support
 A confined tool has no network anyway. Leaving the code out also protects where confinement is off.
@@ -131,6 +131,27 @@ x264 once answered with a web page for bots instead of the archive.
 `--disable-autodetect`, a private pkg-config path and a check of the finished programs. Otherwise the build
 picks up whatever is installed and works only on the machine that built it. The script also refuses programs
 that contain local directory names.
+
+### Documents: text and pictures together
+Many models can look at a picture. That covers scans, drawings and tables, which text alone gets wrong. The
+text is always complete because it is cheap; pictures come on request because a hundred of them are not.
+The answer names the pages where one is worthwhile, so that nobody takes a poor text for the whole page.
+
+### hayro for PDF files
+One Rust library delivers both the pictures and each character with its place. Compared with PDFium, the
+pictures of our samples showed no visible difference, and with our own spacing fewer words were glued together.
+PDFium would be one more library to deliver.
+
+A PDF contains placed characters, not words. **Gaps are measured from a character's width, never from its
+ink.** The first attempts used the ink and turned "1.250,00" into "1 .250,00", because a "1" is narrower than
+its place. A wrong number is worse than none: keep `numbers_arrive_unchanged` in `tests/documents.rs`.
+
+### Documents are read by a second process of the same program
+Documents come from strangers. A 6 KB file can unpack to 3.6 GB, and a 3 KB file can keep a program busy for
+years. The second process is confined like the other tools, has a time limit, and ends itself above 3 GB,
+because macOS does not enforce such a limit. Starting the own program again avoids delivering another
+one; the price is the call to `document_worker` at the start of `main`. Without that call reading is
+refused, since the program would otherwise be started as something else.
 
 ### Left out for now
 - HEIC, AVIF and TIFF in ImageMagick. HEIC needs further libraries and a look at patents.

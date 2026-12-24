@@ -30,6 +30,22 @@ pub(crate) fn inside(dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Writes a file in one step, so that nobody finds half of it.
+pub(crate) fn write_whole(target: &Path, data: &[u8], overwrite: bool) -> Result<()> {
+    let write = || {
+        let mut file = tempfile::NamedTempFile::new_in(target.parent().expect("is a file"))?;
+        std::io::Write::write_all(&mut file, data)?;
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o644);
+        file.as_file().set_permissions(mode)?;
+        match overwrite {
+            true => file.persist(target),
+            false => file.persist_noclobber(target),
+        }
+        .map_err(|e| e.error)
+    };
+    write().map(drop).map_err(Error::io("write", target))
+}
+
 /// A file name as an ffmpeg input. Without the prefix, `a:b.mp4` would be read as protocol `a`
 /// and `-x.mp4` as an option.
 pub(crate) fn as_ffmpeg_url(name: &str) -> String {

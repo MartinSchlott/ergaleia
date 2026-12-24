@@ -36,6 +36,13 @@ pub enum Error {
         hint: Option<String>,
     },
 
+    /// A document is locked, damaged or of an unknown kind.
+    #[error("{message}{}", hint.as_deref().map(|h| format!("\nhint: {h}")).unwrap_or_default())]
+    DocumentUnreadable {
+        message: String,
+        hint: Option<String>,
+    },
+
     #[error("cancelled")]
     Cancelled,
 

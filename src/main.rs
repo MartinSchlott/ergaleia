@@ -2,8 +2,8 @@
 
 use clap::{Args, Parser, Subcommand};
 use ergaleia::{
-    Canceller, Confinement, Error, Job, Page, PageSource, Pdf, Preview, PreviewTimes, Progress,
-    RenderHtml, Rendered, Screenshot, Tool, Toolbox,
+    document_worker, Canceller, Confinement, Document, Error, Job, Page, PageSource, Pdf, Pictures,
+    Preview, PreviewTimes, Progress, ReadDocument, RenderHtml, Rendered, Screenshot, Tool, Toolbox,
 };
 use serde_json::json;
 use std::ffi::OsString;
@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-/// Runs ffmpeg, ffprobe and ImageMagick as confined jobs, and a headless browser for pages.
+/// Runs ffmpeg, ffprobe and ImageMagick as confined jobs, a headless browser for pages, and reads PDFs.
 ///
 /// A tool can use only files inside the working directory and has no network access. Only the
 /// commands that take a page's address use the network.
@@ -114,6 +114,28 @@ enum Action {
         #[command(flatten)]
         page: PageArgs,
     },
+    /// Read a PDF: its text as Markdown, and pages as pictures.
+    ///
+    /// Writes DIR/document.md and DIR/pages/001.png and so on, and lists the pages that are worth a
+    /// look because their text is missing or incomplete.
+    Document {
+        /// A PDF in the working directory.
+        file: String,
+        /// Directory for the results.
+        #[arg(short, long, value_name = "DIR")]
+        output: String,
+        /// Pages to draw: auto, none, all, or numbers like 1,4-6.
+        #[arg(long, default_value = "auto", value_parser = pictures)]
+        pictures: Pictures,
+        /// Length of a picture's longer side in pixels.
+        #[arg(long, default_value_t = 1600, value_name = "PIXELS")]
+        size: u32,
+        #[arg(long)]
+        overwrite: bool,
+        /// Stop after this many seconds.
+        #[arg(long, value_name = "SECONDS", default_value_t = 300)]
+        timeout: u64,
+    },
     /// Film an animated page: ergaleia render title.html -o title.mov --seconds 4 --transparent
     Render {
         /// The page, an HTML file in the working directory.
@@ -172,6 +194,9 @@ impl From<PageArgs> for Page {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = document_worker() {
+        return code;
+    }
     let cli = Cli::parse();
     let json = cli.common.json;
     match act(cli) {
@@ -244,6 +269,7 @@ fn act(cli: Cli) -> ergaleia::Result<()> {
             count,
             width,
         } => {
+            check_ending(&output, &["jpg", "jpeg"])?;
             let times = if at.is_empty() {
                 PreviewTimes::Count(count)
             } else {
@@ -267,6 +293,7 @@ fn act(cli: Cli) -> ergaleia::Result<()> {
             full_page,
             scale,
         } => {
+            check_ending(&output, &["png"])?;
             let shot = toolbox.screenshot(
                 &dir,
                 &Screenshot {
@@ -303,6 +330,23 @@ fn act(cli: Cli) -> ergaleia::Result<()> {
             }
             Ok(())
         }
+        Action::Document {
+            file,
+            output,
+            pictures,
+            size,
+            overwrite,
+            timeout,
+        } => {
+            let mut request = ReadDocument::new(file, output);
+            request.pictures = pictures;
+            request.picture_size = size;
+            request.overwrite = overwrite;
+            request.timeout = Some(Duration::from_secs(timeout));
+            request.confinement = confinement;
+            document(json, &toolbox.read_document(&dir, &request)?);
+            Ok(())
+        }
         Action::Render {
             file,
             output,
@@ -330,6 +374,60 @@ fn act(cli: Cli) -> ergaleia::Result<()> {
             Ok(())
         }
     }
+}
+
+fn pictures(text: &str) -> Result<Pictures, String> {
+    Ok(match text {
+        "auto" => Pictures::Auto,
+        "none" => Pictures::None,
+        "all" => Pictures::All,
+        list => {
+            let mut pages = Vec::new();
+            for part in list.split(',') {
+                let (first, last) = part.split_once('-').unwrap_or((part, part));
+                let number = |n: &str| n.trim().parse::<u32>().ok().filter(|n| *n > 0);
+                match (number(first), number(last)) {
+                    // The reader draws fewer; this only keeps 1-4000000000 from filling the memory.
+                    (Some(a), Some(b)) if a <= b && b - a < 10_000 => pages.extend(a..=b),
+                    _ => return Err(format!("{part:?} is not a page or a range like 4-6")),
+                }
+            }
+            Pictures::Pages(pages)
+        }
+    })
+}
+
+fn document(json: bool, done: &Document) {
+    warn(json, &done.warnings);
+    if json {
+        println!(
+            "{}",
+            json!({"event": "finished", "outputs": done.outputs, "pages": done.pages})
+        );
+        return;
+    }
+    for file in &done.outputs {
+        eprintln!("{} ({} bytes)", file.name, file.bytes);
+    }
+    eprintln!("{} pages", done.pages.len());
+    for page in done.pages.iter().filter(|p| p.picture.is_none()) {
+        if let Some(advice) = &page.advice {
+            eprintln!("page {} is worth a picture: {advice}", page.number);
+        }
+    }
+}
+
+/// The library delivers one format. A name that promises another one would mislead every reader.
+fn check_ending(output: &Path, endings: &[&str]) -> ergaleia::Result<()> {
+    let ending = output.extension().unwrap_or_default().to_string_lossy();
+    if endings.iter().any(|e| ending.eq_ignore_ascii_case(e)) {
+        return Ok(());
+    }
+    Err(Error::InvalidRequest(format!(
+        "the picture will be a {} file, so its name must end in .{}",
+        endings[0].to_uppercase(),
+        endings[0]
+    )))
 }
 
 fn write(dir: &Path, output: PathBuf, data: &[u8]) -> ergaleia::Result<()> {

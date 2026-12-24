@@ -13,6 +13,10 @@ pub enum Tool {
     /// neighbours.
     #[cfg_attr(feature = "cli", value(skip))]
     Browser,
+    /// The reader for documents, a part of this library. It takes no jobs of its own; see
+    /// [`Toolbox::read_document`].
+    #[cfg_attr(feature = "cli", value(skip))]
+    Reader,
 }
 
 impl Tool {
@@ -23,15 +27,17 @@ impl Tool {
             Tool::Ffprobe => "ffprobe",
             Tool::Magick => "magick",
             Tool::Browser => "chrome-headless-shell",
+            Tool::Reader => "document reader",
         }
     }
 
-    /// The pack that contains the tool.
-    pub fn pack(self) -> Pack {
+    /// The pack that contains the tool. The reader needs none.
+    pub fn pack(self) -> Option<Pack> {
         match self {
-            Tool::Ffmpeg | Tool::Ffprobe => Pack::Media,
-            Tool::Magick => Pack::Image,
-            Tool::Browser => Pack::Browser,
+            Tool::Ffmpeg | Tool::Ffprobe => Some(Pack::Media),
+            Tool::Magick => Some(Pack::Image),
+            Tool::Browser => Some(Pack::Browser),
+            Tool::Reader => None,
         }
     }
 }
@@ -69,6 +75,7 @@ impl fmt::Display for Tool {
 #[derive(Debug, Clone)]
 pub struct Toolbox {
     source: Source,
+    reader: Option<PathBuf>,
     pub(crate) canceller: Option<Canceller>,
 }
 
@@ -106,6 +113,7 @@ impl Toolbox {
                     .map(|(p, dir)| (p, dir.canonicalize().unwrap_or(dir)))
                     .collect(),
             ),
+            reader: None,
             canceller: None,
         })
     }
@@ -122,6 +130,7 @@ impl Toolbox {
         });
         Ok(Self {
             source: Source::Packs(dirs.collect::<Result<_>>()?),
+            reader: None,
             canceller: None,
         })
     }
@@ -137,6 +146,7 @@ impl Toolbox {
             .unwrap_or_default();
         Self {
             source: Source::Installed(dirs),
+            reader: None,
             canceller: None,
         }
     }
@@ -148,21 +158,43 @@ impl Toolbox {
         self
     }
 
+    /// Names the program that reads documents, for callers that cannot call
+    /// [`document_worker`](crate::document_worker) themselves. It must be one that does, for example
+    /// the `ergaleia` command line program.
+    pub fn document_reader(mut self, program: impl Into<PathBuf>) -> Self {
+        self.reader = Some(program.into());
+        self
+    }
+
     pub fn has(&self, tool: Tool) -> bool {
         self.locate(tool).is_ok()
     }
 
     pub(crate) fn locate(&self, tool: Tool) -> Result<Located> {
+        let Some(needed) = tool.pack() else {
+            let program = self.reader.clone().or_else(crate::document::this_program);
+            let program = program.and_then(|p| p.canonicalize().ok());
+            let program = program.ok_or_else(|| Error::ToolMissing {
+                tool,
+                searched: "this program does not call ergaleia::document_worker at its start"
+                    .into(),
+            })?;
+            return Ok(Located {
+                read_roots: vec![program.clone()],
+                program,
+                magick_config: None,
+            });
+        };
         let file = format!("{}{}", tool.name(), std::env::consts::EXE_SUFFIX);
         match &self.source {
             Source::Packs(dirs) => {
                 let missing = || Error::ToolMissing {
                     tool,
-                    searched: format!("pack {:?} is not installed", tool.pack().name()),
+                    searched: format!("pack {:?} is not installed", needed.name()),
                 };
                 let (_, pack) = dirs
                     .iter()
-                    .find(|(p, _)| *p == tool.pack())
+                    .find(|(p, _)| *p == needed)
                     .ok_or_else(missing)?;
                 let pack = pack.clone();
                 let program = match tool {

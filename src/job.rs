@@ -203,6 +203,8 @@ impl Toolbox {
             }
             Tool::Ffprobe => line.push("-hide_banner".into()),
             Tool::Magick => {}
+            // Only `read_document` can add the arguments; without them the reader refuses.
+            Tool::Reader => line.push(crate::document::WORKER.into()),
             Tool::Browser => {
                 return Err(Error::InvalidRequest(
                     "the browser takes no arguments; use its own calls".into(),

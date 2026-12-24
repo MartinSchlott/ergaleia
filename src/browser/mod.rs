@@ -148,19 +148,7 @@ impl Toolbox {
             }),
         )?;
         let data = decoded(&answer)?;
-        // Written in one step, so that nobody finds half a file.
-        let write = || {
-            let mut file = tempfile::NamedTempFile::new_in(target.parent().expect("is a file"))?;
-            std::io::Write::write_all(&mut file, &data)?;
-            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o644);
-            file.as_file().set_permissions(mode)?;
-            match pdf.overwrite {
-                true => file.persist(&target),
-                false => file.persist_noclobber(&target),
-            }
-            .map_err(|e| e.error)
-        };
-        write().map_err(Error::io("write", &target))?;
+        files::write_whole(&target, &data, pdf.overwrite)?;
         Ok(Rendered {
             output: OutputFile {
                 name: pdf.output.clone(),

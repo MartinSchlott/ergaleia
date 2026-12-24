@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/MartinSchlott/ergaleia"
-description = "Runs ffmpeg, ffprobe and ImageMagick as confined jobs with progress and cancellation"
+description = "Confined media tools, web pages and documents for AI agents"
 publish = false
 
 [features]
@@ -24,6 +24,8 @@ thiserror = "2"
 clap = { version = "4.6.10", features = ["derive", "env"], optional = true }
 ctrlc = { version = "3", features = ["termination"], optional = true }
 base64 = "0.23.1"
+hayro = "0.10.0"
+unicode-normalization = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
