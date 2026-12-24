@@ -86,6 +86,7 @@ ffmpeg() {
     make -j8 && mkdir -p "$D/media/bin" && cp ffmpeg ffprobe "$D/media/bin/"
 }
 
+# The path of rm ends up in delegates.xml, and the one found first may exist on this machine only.
 imagemagick() {
   cd "$B/src/imagemagick" && ./configure --prefix=/opt/ergaleia --disable-shared --enable-static \
     --disable-openmp --disable-installed --without-modules --without-x --without-perl \
@@ -93,11 +94,14 @@ imagemagick() {
     --without-fontconfig --without-xml --without-lzma --without-bzlib --without-zip --without-zstd \
     --without-raw --without-heic --without-openjp2 --without-lcms --without-tiff --without-djvu \
     --without-openexr --without-pango --without-raqm --without-jbig --without-jxl --without-gslib \
-    LIBS="-lsharpyuv -lz" && make -j$J && make install DESTDIR="$B/im-root" &&
+    RMDelegate=/bin/rm LIBS="-lsharpyuv -lz" && make -j$J && make install DESTDIR="$B/im-root" &&
     mkdir -p "$D/image/bin" "$D/image/config" && cp "$B/im-root/opt/ergaleia/bin/magick" "$D/image/bin/" &&
     cp "$B"/im-root/opt/ergaleia/etc/ImageMagick-7/*.xml "$D/image/config/" &&
     cp "$T/magick-type-macos.xml" "$D/image/config/type.xml"
 }
+
+# The names of this machine's user do not belong in a published file.
+archive() { tar --uid 0 --gid 0 --uname root --gname wheel "$@"; }
 
 version() { awk -v n="$1" '$1==n{print $2}' "$T/sources.lock"; }
 
@@ -117,12 +121,13 @@ finish_pack() { # pack component...
     if otool -L "$f" | tail -n +2 | grep -vE '^\s+(/System/Library|/usr/lib)/'; then echo "$f needs a library that macOS does not have" >&2; return 1; fi
     if strings - "$f" | grep -F "$T"; then echo "$f contains a local path" >&2; return 1; fi
   done
-  tar -C "$D" -cJf "$D/$pack.tar.xz" "$pack"
+  if grep -rlaF -e "$HOME" "$D/$pack"; then echo "$pack contains a path of this machine" >&2; return 1; fi
+  archive -C "$D" -cJf "$D/$pack.tar.xz" "$pack"
   # The GPL asks for the complete matching source, build instructions included.
   local s=$B/$pack-source; rm -rf "$s"; mkdir -p "$s"
   for c in "$@"; do cp "$B/downloads/$c-"*.tar "$s/$c.tar"; done
   cp "$T/sources.lock" "$T/build-macos-arm64.sh" "$T/magick-type-macos.xml" "$s/"
-  tar -C "$B" -cf "$D/$pack-source.tar" "$pack-source"
+  archive -C "$B" -cf "$D/$pack-source.tar" "$pack-source"
 }
 
 fetches=()

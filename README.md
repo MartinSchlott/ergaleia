@@ -9,8 +9,9 @@ and a command line program, made for AI agents and other programs that work on m
 You keep the full power of the tools. Their arguments are passed through unchanged, and there is no
 new language to learn.
 
-Status: version 0.1, macOS on Apple silicon. The source is published, the tool packs are not:
-build them with the scripts in `tools/`. Reading documents works without any pack.
+Status: version 0.1, macOS on Apple silicon. The tool packs are
+[available for download](https://github.com/MartinSchlott/ergaleia/releases/tag/packs-macos-arm64-1), see [docs/packs.md](docs/packs.md),
+or can be built with the scripts in `tools/`. Reading documents works without any pack.
 
 ## Command line
 
@@ -64,8 +65,7 @@ much of a table, so the answer lists the pages that are worth a picture, and why
 - Fonts for Chinese, Japanese and Korean that are not part of the file are reported as missing.
 
 **Word, PowerPoint and Excel.** Pictures inside a file are delivered as `report/media/001.png` and appear in the text where they
-belong. Pages of a Word file cannot be drawn; for
-that, ask for the document as PDF.
+belong. Pages of a Word file cannot be drawn; for that, ask for the document as PDF.
 
 - Word: headings, lists with the numbers Word shows, tables, footnotes, comments, text boxes, headers and
   footers. Tracked changes count as accepted. Hidden text is left out and reported.
@@ -116,7 +116,7 @@ the protection silently.
 ## Library
 
 ```toml
-ergaleia = { version = "0.1", default-features = false }
+ergaleia = { git = "https://github.com/MartinSchlott/ergaleia.git", default-features = false }
 ```
 
 ```rust
