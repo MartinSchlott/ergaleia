@@ -146,6 +146,18 @@ A PDF contains placed characters, not words. **Gaps are measured from a characte
 ink.** The first attempts used the ink and turned "1.250,00" into "1 .250,00", because a "1" is narrower than
 its place. A wrong number is worse than none: keep `numbers_arrive_unchanged` in `tests/documents.rs`.
 
+### Word, PowerPoint and Excel without an office program
+LibreOffice would draw pages, but is a download of about 300 MB. The files are archives of XML, and what a model
+needs, text, tables, notes and pictures, can be read directly. Pages of a Word file are never claimed: each
+program breaks them differently. `roxmltree` refuses document type declarations, so entities that multiply are no danger.
+
+Word and PowerPoint are read by our own code because what matters is in the details: numbers of headings and lists are
+**not stored** in a Word file and must be counted, or "see 3.2" leads nowhere; "1 over 2" must not become "12"; deleted
+text must not come back. Excel is read by `calamine`. Its values are given as stored, because that is exact and
+does not depend on the language of the author.
+
+Hidden text is left out, because nobody who looks at the document sees it, and it is a way to give a model instructions.
+
 ### Documents are read by a second process of the same program
 Documents come from strangers. A 6 KB file can unpack to 3.6 GB, and a 3 KB file can keep a program busy for
 years. The second process is confined like the other tools, has a time limit, and ends itself above 3 GB,

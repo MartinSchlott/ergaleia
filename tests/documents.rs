@@ -240,8 +240,8 @@ fn unusable_requests_and_files_are_explained() {
         other => panic!("{other:?}"),
     };
     assert!(unreadable(include_bytes!("data/locked.pdf")).contains("password"));
-    assert!(unreadable(b"PK\x03\x04 a Word file").contains("not a PDF"));
-    assert!(unreadable(b"").contains("not a PDF"));
+    assert!(unreadable(b"plain text").contains("not a document"));
+    assert!(unreadable(b"").contains("not a document"));
     assert!(unreadable(b"%PDF-1.7\nnothing else").contains("damaged"));
 
     let far = read(dir.path(), &file, Pictures::Pages(vec![1, 7]));

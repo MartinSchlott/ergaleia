@@ -2,8 +2,9 @@
 
 use clap::{Args, Parser, Subcommand};
 use ergaleia::{
-    document_worker, Canceller, Confinement, Document, Error, Job, Page, PageSource, Pdf, Pictures,
-    Preview, PreviewTimes, Progress, ReadDocument, RenderHtml, Rendered, Screenshot, Tool, Toolbox,
+    document_worker, Canceller, Confinement, Document, DocumentKind, Error, Job, Page, PageSource,
+    Pdf, Pictures, Preview, PreviewTimes, Progress, ReadDocument, RenderHtml, Rendered, Screenshot,
+    Tool, Toolbox,
 };
 use serde_json::json;
 use std::ffi::OsString;
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-/// Runs ffmpeg, ffprobe and ImageMagick as confined jobs, a headless browser for pages, and reads PDFs.
+/// Runs ffmpeg, ffprobe and ImageMagick as confined jobs, a headless browser for pages, and reads documents.
 ///
 /// A tool can use only files inside the working directory and has no network access. Only the
 /// commands that take a page's address use the network.
@@ -114,17 +115,18 @@ enum Action {
         #[command(flatten)]
         page: PageArgs,
     },
-    /// Read a PDF: its text as Markdown, and pages as pictures.
+    /// Read a PDF, Word, PowerPoint or Excel file: its text as Markdown, and pictures.
     ///
-    /// Writes DIR/document.md and DIR/pages/001.png and so on, and lists the pages that are worth a
-    /// look because their text is missing or incomplete.
+    /// Writes DIR/document.md. Pictures embedded in Word and PowerPoint files go to DIR/media, wanted
+    /// pages of a PDF to DIR/pages. Lists the pages of a PDF that are worth a look because their text
+    /// is missing or incomplete.
     Document {
-        /// A PDF in the working directory.
+        /// A .pdf, .docx, .pptx or .xlsx file in the working directory.
         file: String,
         /// Directory for the results.
         #[arg(short, long, value_name = "DIR")]
         output: String,
-        /// Pages to draw: auto, none, all, or numbers like 1,4-6.
+        /// auto, none, or pages of a PDF to draw: all, or numbers like 1,4-6.
         #[arg(long, default_value = "auto", value_parser = pictures)]
         pictures: Pictures,
         /// Length of a picture's longer side in pixels.
@@ -402,14 +404,26 @@ fn document(json: bool, done: &Document) {
     if json {
         println!(
             "{}",
-            json!({"event": "finished", "outputs": done.outputs, "pages": done.pages})
+            json!({
+                "event": "finished",
+                "kind": done.kind,
+                "outputs": done.outputs,
+                "pages": done.pages,
+            })
         );
         return;
     }
     for file in &done.outputs {
         eprintln!("{} ({} bytes)", file.name, file.bytes);
     }
-    eprintln!("{} pages", done.pages.len());
+    let name = match done.kind {
+        DocumentKind::Slides => "slides",
+        DocumentKind::Sheets => "sheets",
+        _ => "pages",
+    };
+    if done.kind != DocumentKind::Word {
+        eprintln!("{} {name}", done.pages.len());
+    }
     for page in done.pages.iter().filter(|p| p.picture.is_none()) {
         if let Some(advice) = &page.advice {
             eprintln!("page {} is worth a picture: {advice}", page.number);
