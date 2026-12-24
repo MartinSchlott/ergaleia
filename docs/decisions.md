@@ -158,6 +158,16 @@ does not depend on the language of the author.
 
 Hidden text is left out, because nobody who looks at the document sees it, and it is a way to give a model instructions.
 
+### Slides become web pages, and the browser photographs them
+A slide says where most things are, how large and in which colour. That can be written as HTML and SVG, and the browser is there anyway. The process that reads
+the file only writes the page; the browser only sees the page. It has no network, and the page forbids scripts, so a text cannot become a program.
+
+The result is a likeness. PowerPoint breaks lines while showing them, often in fonts that this machine lacks; replacements are scaled to a similar width. What
+cannot be drawn is a labelled box and a warning, never a gap. Charts are shown as tables of their data: a chart that is slightly wrong would look as
+trustworthy as a right one.
+
+Without the browser, the text still arrives, with a warning. Only who asks for pictures gets an error.
+
 ### Documents are read by a second process of the same program
 Documents come from strangers. A 6 KB file can unpack to 3.6 GB, and a 3 KB file can keep a program busy for
 years. The second process is confined like the other tools, has a time limit, and ends itself above 3 GB,

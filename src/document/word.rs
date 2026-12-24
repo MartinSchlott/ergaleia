@@ -252,7 +252,7 @@ impl Lists {
     }
 }
 
-fn written(number: u32, format: &str) -> String {
+pub(super) fn written(number: u32, format: &str) -> String {
     let letters = |first: u8| {
         // After z come aa, bb and so on.
         let index = number.max(1) - 1;

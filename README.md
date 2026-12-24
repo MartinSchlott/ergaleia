@@ -64,11 +64,14 @@ much of a table, so the answer lists the pages that are worth a picture, and why
 - Fonts for Chinese, Japanese and Korean that are not part of the file are reported as missing.
 
 **Word, PowerPoint and Excel.** Pictures inside a file are delivered as `report/media/001.png` and appear in the text where they
-belong. Pages and slides cannot be drawn; for that, ask for the document as PDF.
+belong. Pages of a Word file cannot be drawn; for
+that, ask for the document as PDF.
 
 - Word: headings, lists with the numbers Word shows, tables, footnotes, comments, text boxes, headers and
   footers. Tracked changes count as accepted. Hidden text is left out and reported.
 - PowerPoint: titles, points, tables, speaker notes. Hidden slides are marked.
+- PowerPoint also delivers every slide as `report/pages/001.png` if the browser is there. The slides are redrawn: good to see what
+  belongs where, not a copy to judge the design by. Charts appear as tables of their data, effects are missing.
 - Charts are given as a table of their data, diagrams as a list of their texts.
 - Excel: values as stored, not as shown: 0.19 and not 19 %, dates as 2026-12-24. Pictures, charts and
   comments are reported but not read. A formula without a stored result is reported.

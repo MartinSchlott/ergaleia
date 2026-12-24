@@ -291,6 +291,18 @@ impl Chrome {
 
     /// Opens a page and waits until it has settled.
     pub fn open(&mut self, url: &str) -> Result<()> {
+        self.load(url)?;
+        // Many pages fetch their content after loading, and some never stop fetching.
+        let latest = Instant::now() + Duration::from_secs(5);
+        while !self.quiet && Instant::now() < latest {
+            self.next(Duration::from_millis(50))?;
+        }
+        self.evaluate("document.fonts.ready.then(() => 1)")?;
+        Ok(())
+    }
+
+    /// Opens a page and waits until it is loaded, with its pictures.
+    pub fn load(&mut self, url: &str) -> Result<()> {
         self.loaded = false;
         self.quiet = false;
         let answer = self.call("Page.navigate", json!({"url": url}))?;
@@ -308,11 +320,6 @@ impl Chrome {
             ));
         }
         while !self.loaded {
-            self.next(Duration::from_millis(50))?;
-        }
-        // Many pages fetch their content after loading, and some never stop fetching.
-        let latest = Instant::now() + Duration::from_secs(5);
-        while !self.quiet && Instant::now() < latest {
             self.next(Duration::from_millis(50))?;
         }
         self.evaluate("document.fonts.ready.then(() => 1)")?;

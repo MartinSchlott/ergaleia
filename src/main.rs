@@ -117,8 +117,8 @@ enum Action {
     },
     /// Read a PDF, Word, PowerPoint or Excel file: its text as Markdown, and pictures.
     ///
-    /// Writes DIR/document.md. Pictures embedded in Word and PowerPoint files go to DIR/media, wanted
-    /// pages of a PDF to DIR/pages. Lists the pages of a PDF that are worth a look because their text
+    /// Writes DIR/document.md. Pictures embedded in Word and PowerPoint files go to DIR/media, slides and
+    /// wanted pages of a PDF to DIR/pages. Pictures of slides need the browser. Lists the pages of a PDF that are worth a look because their text
     /// is missing or incomplete.
     Document {
         /// A .pdf, .docx, .pptx or .xlsx file in the working directory.
@@ -126,7 +126,7 @@ enum Action {
         /// Directory for the results.
         #[arg(short, long, value_name = "DIR")]
         output: String,
-        /// auto, none, or pages of a PDF to draw: all, or numbers like 1,4-6.
+        /// auto, none, or pages or slides to draw: all, or numbers like 1,4-6.
         #[arg(long, default_value = "auto", value_parser = pictures)]
         pictures: Pictures,
         /// Length of a picture's longer side in pixels.

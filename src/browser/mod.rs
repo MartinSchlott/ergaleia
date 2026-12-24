@@ -181,6 +181,36 @@ impl Toolbox {
         })
     }
 
+    /// Pictures of several local pages that are complete as soon as they are loaded, all in one
+    /// browser. Returns which of them failed.
+    pub(crate) fn photographs(
+        &self,
+        site: &Path,
+        names: &[String],
+        (width, height): (u32, u32),
+        scale: f64,
+        limit: Duration,
+        mut done: impl FnMut(usize, Vec<u8>) -> Result<()>,
+    ) -> Result<Vec<usize>> {
+        let site = site.canonicalize().map_err(Error::io("open", site))?;
+        let mut chrome = self.browser(Some(site), Network::None, self.limits(Some(limit)))?;
+        window(&mut chrome, width, height, scale)?;
+        let mut failed = Vec::new();
+        for (index, name) in names.iter().enumerate() {
+            let mut take = || {
+                chrome.load(&site::address(name))?;
+                decoded(&chrome.call("Page.captureScreenshot", json!({"format": "png"}))?)
+            };
+            match take() {
+                Ok(png) => done(index, png)?,
+                // The page is too much for the browser; the next one may not be.
+                Err(Error::PageFailed { .. }) => failed.push(index),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(failed)
+    }
+
     fn open(&self, dir: &Path, page: &Page, scale: f64) -> Result<Chrome> {
         let limits = self.limits(Some(page.timeout.unwrap_or(DEFAULT_LIMIT)));
         let (url, site, network) = match &page.source {

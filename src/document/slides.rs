@@ -2,16 +2,21 @@
 //! which is also the order in which screen readers present them.
 
 use super::office::{
-    attr, below, child, damaged, is, is_fallback, one_line, reference, table, Links, Package,
+    attr, below, child, damaged, is, is_fallback, number, one_line, reference, table, Links,
+    Package,
 };
-use super::{PageAnswer, Refusal};
+use super::{draw, word, worker, Drawing, PageAnswer, Refusal, MOST_PICTURES};
 use roxmltree::{Document, Node};
+use std::collections::HashMap;
+use std::path::Path;
 
 pub(super) fn read(
     package: &mut Package,
     main: &str,
     file: &str,
-) -> Result<(String, Vec<PageAnswer>), Refusal> {
+    pictures: &str,
+    target: &Path,
+) -> Result<(String, Vec<PageAnswer>, Option<Drawing>), Refusal> {
     let text = package.required(main, file)?;
     let doc = Document::parse(&text).map_err(|_| damaged(file))?;
     let links = package.links(main);
@@ -27,6 +32,18 @@ pub(super) fn read(
             ..Refusal::default()
         });
     }
+    let wanted = match pictures {
+        "auto" => {
+            if slides.len() > MOST_PICTURES {
+                package.warn(format!(
+                    "only the first {MOST_PICTURES} slides were drawn; name others to see them"
+                ));
+            }
+            (1..=slides.len().min(MOST_PICTURES)).collect()
+        }
+        _ => worker::wanted(pictures, slides.len())?,
+    };
+    let drawing = drawings(package, &doc, &links, &slides, &wanted, target);
     let mut document = Vec::new();
     let mut pages = Vec::new();
     for (index, part) in slides.iter().enumerate() {
@@ -45,7 +62,93 @@ pub(super) fn read(
             document.push(text);
         }
     }
-    Ok((document.join("\n\n"), pages))
+    Ok((document.join("\n\n"), pages, drawing))
+}
+
+/// Writes the wanted slides as web pages for the browser. A defect in one must not cost the
+/// others.
+fn drawings(
+    package: &mut Package,
+    doc: &Document,
+    links: &Links,
+    slides: &[String],
+    wanted: &[usize],
+    target: &Path,
+) -> Option<Drawing> {
+    if wanted.is_empty() {
+        return None;
+    }
+    let dir = target.join(super::DRAWINGS);
+    std::fs::create_dir_all(&dir).ok()?;
+    let styles = links.values().find(|l| l.kind == "tableStyles");
+    let styles = styles.and_then(|l| package.text(&l.target));
+    let styles = styles.as_deref().and_then(|s| Document::parse(s).ok());
+    let deck = draw::Deck {
+        presentation: doc.root_element(),
+        table_styles: styles.as_ref().map(|s| s.root_element()),
+        size: draw::slide_size(doc.root_element()),
+    };
+    let mut drawing = Drawing {
+        width: deck.size.0 as u32,
+        height: deck.size.1 as u32,
+        pages: Vec::new(),
+    };
+    let mut pictures = HashMap::new();
+    for number in wanted {
+        let name = super::drawing_name(*number);
+        let part = &slides[number - 1];
+        let done =
+            worker::protected(|| draw::draw(package, &deck, part, &dir, &name, &mut pictures));
+        match done.flatten() {
+            Some(()) => drawing.pages.push(*number),
+            None => package.warn(format!("slide {number} could not be drawn")),
+        }
+    }
+    Some(drawing)
+}
+
+/// Counts the numbered paragraphs of a text, each level for itself.
+#[derive(Default)]
+pub(super) struct Counter([Option<u32>; 9]);
+
+impl Counter {
+    pub fn next(&mut self, level: usize, start: u32) -> u32 {
+        let level = level.min(8);
+        self.0[level + 1..].fill(None);
+        let number = self.0[level].map_or(start, |n| n.saturating_add(1));
+        self.0[level] = Some(number);
+        number
+    }
+
+    /// Any other paragraph ends the numbers of its level and of those below.
+    pub fn interrupt(&mut self, level: usize) {
+        self.0[level.min(8)..].fill(None);
+    }
+}
+
+/// A number in one of PowerPoint's ways, for example `alphaLcParenR`.
+pub(super) fn written(number: u32, kind: &str) -> String {
+    let format = if kind.starts_with("alphaLc") {
+        "lowerLetter"
+    } else if kind.starts_with("alphaUc") {
+        "upperLetter"
+    } else if kind.starts_with("romanLc") {
+        "lowerRoman"
+    } else if kind.starts_with("romanUc") {
+        "upperRoman"
+    } else {
+        "decimal"
+    };
+    let number = word::written(number, format);
+    if kind.ends_with("ParenBoth") {
+        format!("({number})")
+    } else if kind.ends_with("ParenR") {
+        format!("{number})")
+    } else if kind.ends_with("Plain") {
+        number
+    } else {
+        format!("{number}.")
+    }
 }
 
 /// Whether the slide is hidden, and its text.
@@ -131,7 +234,7 @@ fn paragraphs(body: Node, links: &Links, place: Option<&str>) -> String {
     let usual = matches!(place, Some("body" | "obj"));
     let mut text = String::new();
     let mut in_list = false;
-    let mut count = 0;
+    let mut counter = Counter::default();
     for node in body.children().filter(|n| is(*n, "p")) {
         let line = runs(node, links);
         let line = line.trim_matches([' ', '\n']);
@@ -142,17 +245,26 @@ fn paragraphs(body: Node, links: &Links, place: Option<&str>) -> String {
         let has = |name| properties.is_some_and(|p| child(p, name).is_some());
         let level = properties.and_then(|p| attr(p, "lvl"));
         let level: usize = level.and_then(|l| l.parse().ok()).unwrap_or(0);
-        let numbered = has("buAutoNum");
-        let point = numbered || has("buChar") || has("buBlip") || (usual && !has("buNone"));
+        let numbered = properties.and_then(|p| child(p, "buAutoNum"));
+        let point =
+            numbered.is_some() || has("buChar") || has("buBlip") || (usual && !has("buNone"));
         if !text.is_empty() {
             text.push_str(if point && in_list { "\n" } else { "\n\n" });
         }
-        count = if numbered { count + 1 } else { 0 };
+        if numbered.is_none() {
+            counter.interrupt(level);
+        }
         if point {
             let indent = "  ".repeat(level.min(8));
             let label = match numbered {
-                true => format!("{count}."),
-                false => "-".into(),
+                Some(mark) => {
+                    let start = number(mark, "startAt").unwrap_or(1.0) as u32;
+                    written(
+                        counter.next(level, start),
+                        attr(mark, "type").unwrap_or_default(),
+                    )
+                }
+                None => "-".into(),
             };
             let line = line.replace('\n', &format!("\n{indent}  "));
             text.push_str(&format!("{indent}{label} {line}"));

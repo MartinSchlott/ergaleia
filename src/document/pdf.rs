@@ -1,7 +1,7 @@
 //! PDF files: placed characters, and pages that can be drawn exactly.
 
 use super::text::{self, Glyph, Line};
-use super::worker::refuse;
+use super::worker::{protected, refuse, wanted};
 use super::{Answer, Kind, PageAnswer, Refusal};
 use hayro::hayro_interpret::font::{FontQuery, Glyph as Shape, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::{BfString, CidFamily};
@@ -14,7 +14,6 @@ use hayro::hayro_syntax::{page::Page, DecryptionError, LoadPdfError, Pdf};
 use hayro::kurbo::{BezPath, Rect, Shape as _};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -128,36 +127,6 @@ pub(super) fn read(
     }
     std::fs::write(target.join("document.md"), document).map_err(failed)?;
     Ok(answer)
-}
-
-fn wanted(pictures: &str, count: usize) -> Result<Vec<usize>, Refusal> {
-    let wrong = |message: String| Refusal {
-        message,
-        request: true,
-        ..Refusal::default()
-    };
-    let wanted: Vec<usize> = match pictures {
-        "auto" | "none" => Vec::new(),
-        "all" => (1..=count).collect(),
-        list => list.split(',').filter_map(|n| n.parse().ok()).collect(),
-    };
-    if let Some(page) = wanted.iter().find(|n| **n < 1 || **n > count) {
-        return Err(wrong(format!(
-            "there is no page {page}; the document has {count}"
-        )));
-    }
-    if wanted.len() > super::MOST_PICTURES {
-        return Err(wrong(format!(
-            "{count} pages are too many pictures for one job; name at most {} pages",
-            super::MOST_PICTURES
-        )));
-    }
-    Ok(wanted)
-}
-
-/// A defect in one page must not cost the others.
-fn protected<T>(work: impl FnOnce() -> T) -> Option<T> {
-    catch_unwind(AssertUnwindSafe(work)).ok()
 }
 
 fn note(warnings: &Mutex<Vec<String>>, text: &str) {

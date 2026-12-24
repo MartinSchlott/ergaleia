@@ -8,7 +8,7 @@ use super::Refusal;
 use roxmltree::{Document, Node};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use zip::ZipArchive;
 
 /// More pictures than this are not worth anybody's time.
@@ -96,6 +96,12 @@ impl Package {
         // Its length is not trusted; the limit on memory ends an endless one.
         file.read_to_end(&mut data).ok()?;
         Some(data)
+    }
+
+    /// Writes a part to a file.
+    pub fn export(&mut self, part: &str, to: &Path) -> Option<()> {
+        let data = self.bytes(part).filter(|d| !d.is_empty())?;
+        std::fs::write(to, data).ok()
     }
 
     pub fn text(&mut self, part: &str) -> Option<String> {
@@ -289,6 +295,16 @@ pub(super) fn below<'a, 'i>(node: Node<'a, 'i>, path: &[&str]) -> Option<Node<'a
     path.iter().try_fold(node, |node, name| child(node, name))
 }
 
+/// Numbers may be written as a percentage, which stands for hundred thousandths.
+pub(super) fn number(node: Node, name: &str) -> Option<f64> {
+    let text = attr(node, name)?.trim();
+    let number: f64 = match text.strip_suffix('%') {
+        Some(percent) => percent.parse::<f64>().ok()? * 1000.0,
+        None => text.parse().ok()?,
+    };
+    number.is_finite().then_some(number)
+}
+
 pub(super) fn attr<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
     let mut found = node.attributes().filter(|a| a.name() == name);
     // `id` may be there twice, once of its own and once as a reference.
@@ -364,8 +380,17 @@ pub(super) fn table(rows: &[Vec<String>]) -> String {
     text
 }
 
-/// The data of a chart: one row per category, one column per series.
 fn chart(xml: &str) -> Option<String> {
+    let (title, rows) = chart_data(xml)?;
+    let title = match title.is_empty() {
+        true => "[chart]".into(),
+        false => format!("[chart: {title}]"),
+    };
+    Some(format!("{title}\n\n{}", table(&rows)))
+}
+
+/// Title and data of a chart: one row per category, one column per series.
+pub(super) fn chart_data(xml: &str) -> Option<(String, Vec<Vec<String>>)> {
     let doc = Document::parse(xml).ok()?;
     let chart = doc.descendants().find(|n| is(*n, "chart"))?;
     let words = |node: Node| {
@@ -422,11 +447,7 @@ fn chart(xml: &str) -> Option<String> {
             rows.push(row);
         }
     }
-    let title = match title.is_empty() {
-        true => "[chart]".into(),
-        false => format!("[chart: {title}]"),
-    };
-    Some(format!("{title}\n\n{}", table(&rows)))
+    Some((title, rows))
 }
 
 /// The texts of a SmartArt diagram. How they are connected is lost.

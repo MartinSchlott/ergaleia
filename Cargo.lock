@@ -363,6 +363,7 @@ dependencies = [
  "ctrlc",
  "hayro",
  "libc",
+ "png",
  "roxmltree",
  "serde",
  "serde_json",
